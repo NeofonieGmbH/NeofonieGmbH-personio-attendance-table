@@ -4,6 +4,10 @@ Userscript für die Anwesenheitsseite in Personio. Es öffnet automatisch den he
 
 Das Skript läuft im Browser-Plugin Tampermonkey.
 
+> [!IMPORTANT]
+> - Arbeite immer nur in einem Browser. Entwürfe, Einstellungen und die Projektliste speichert das Skript im Browser. Ein anderer Browser oder ein anderer Rechner kennt sie nicht, und dort eingetragene Zeiten können sich gegenseitig überschreiben.
+> - Ändere Zeiten nur in der Projektzeiten-Tabelle, nicht im Original-Formular von Personio. Änderungen dort übernimmt die Tabelle nicht automatisch. Beim nächsten „Übertragen & speichern“ überschreibt die Tabelle sie wieder. Wurde doch einmal im Original-Formular geändert, vorher „Aus Personio laden“ klicken.
+
 ## 1. Tampermonkey installieren
 
 Die Anleitung bezieht sich auf Google Chrome. In anderen Chromium-Browsern wie Edge oder Brave funktioniert es fast genauso.
