@@ -19,6 +19,10 @@ Claude darf das Skript selbst in Chrome testen (Claude in Chrome). Das ist immer
 
 Achtung: `@updateURL`/`@downloadURL` im Header zeigen auf `main`. Tampermonkey holt Updates über diese Header, nicht über die Installations-URL. Die Testinstallation kann also beim Update-Check durch den `main`-Stand ersetzt werden. Nach einem Push auf `develop` die Testinstallation daher über die URL oben neu installieren.
 
+Tampermonkey warnt dabei jedes Mal, dass sich die Update-URL von `develop` auf `main` ändert. Einfach auf „Update“ klicken. Es wird trotzdem der `develop`-Stand installiert, und `main` hat eine niedrigere Version, ersetzt ihn also nicht.
+
+Das ständige Neuinstallieren nervt. Claude erinnert deshalb nach jedem Push auf `develop` daran, die Testinstallation neu zu installieren, und erwähnt dabei die offene Alternative: `@updateURL`/`@downloadURL` aus dem Header entfernen. Dann holt Tampermonkey Updates von der Installations-URL, Testinstallationen also automatisch von `develop`, Nutzer von `main`. Bisher nicht umgesetzt, weil unklar ist, ob bestehende Installationen eine gespeicherte Update-URL behalten.
+
 ## Git
 
 Abweichend von den globalen Regeln gilt in diesem Projekt (zumindest aktuell):
