@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Personio – Projektzeiten-Tabelle
 // @namespace    neofonie.personio.projektzeiten
-// @version      2.8
+// @version      2.9
 // @description  Öffnet automatisch den heutigen Tag und ergänzt eine nach Elternprojekt gruppierte Projekttabelle (Beginn/Ende/Kommentar), die per Klick ins Personio-Formular übertragen und gespeichert wird.
 // @match        https://*.app.personio.com/attendance/*
 // @grant        unsafeWindow
@@ -30,6 +30,8 @@
   const LS_DRAFT = 'pz-draft-v2-';   // + Datum
   const LS_SETTINGS = 'pz-settings-v1';
   const LS_GQL_MANUAL = 'pz-gql-manual-v1';
+  const LS_LAST = 'pz-last-v1';       // zuletzt offener Reiter/Tag/Woche
+  const LAST_TTL = 60 * 60 * 1000;    // so lange wird beim Neuladen dorthin zurückgesprungen
 
   const W = typeof unsafeWindow !== 'undefined' ? unsafeWindow : window;
 
@@ -778,15 +780,22 @@
   let weekStart = mondayOf(new Date()); // wird beim Öffnen auf die Woche des bearbeiteten Tages gesetzt
   let weekData = null;
 
-  function showTab(tab) {
+  let curTab = 'edit';
+  function remember() {
+    if (state.date) ls.set(LS_LAST, { tab: curTab, date: state.date, week: ymd(weekStart), ts: Date.now() });
+  }
+
+  function showTab(tab, syncWeek = true) {
+    curTab = tab;
     panel.querySelectorAll('.pz-tabs button').forEach((b) => b.classList.toggle('on', b.dataset.tab === tab));
     panel.querySelector('#pz-edit').hidden = tab !== 'edit';
     panel.querySelector('#pz-edit-tools').style.display = tab === 'edit' ? '' : 'none';
     panel.querySelector('#pz-daynav').style.display = tab === 'edit' ? '' : 'none';
     panel.querySelector('#pz-week').hidden = tab !== 'week';
+    remember();
     if (tab !== 'week') return;
     // Wochenübersicht zeigt die Woche des Tages, der gerade im Erfassen-Reiter bearbeitet wird
-    const ws = state.date ? mondayOf(parseYmd(state.date)) : weekStart;
+    const ws = state.date && syncWeek ? mondayOf(parseYmd(state.date)) : weekStart;
     if (!weekData || ws.getTime() !== weekStart.getTime()) { weekStart = ws; loadWeek(); }
   }
 
@@ -808,6 +817,7 @@
   }
 
   async function loadWeek() {
+    remember();
     const end = addDays(weekStart, 6);
     panel.querySelector('#pz-wlabel').textContent = `KW ${isoWeek(weekStart)} · ${weekStart.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' })}–${end.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' })}`;
     const body = panel.querySelector('#pz-wbody');
@@ -995,7 +1005,12 @@
     // Die Tabelle startet mit heute. Danach wechselt der Tag NUR über die eigenen Buttons
     // (‹ › Heute) bzw. „Zum Tag“ – Klicks in Personios Liste werden bewusst ignoriert.
     if (!state.date && !busy) {
-      loadDay(cardDate(today) || ymd(new Date()));
+      // innerhalb einer Stunde dorthin zurück, wo zuletzt gearbeitet wurde, sonst heute
+      const last = ls.get(LS_LAST, null);
+      const recent = last?.date && Date.now() - (last.ts || 0) < LAST_TTL;
+      if (recent && last.week) weekStart = parseYmd(last.week);
+      loadDay(recent ? last.date : cardDate(today) || ymd(new Date()));
+      if (recent && last.tab === 'week') showTab('week', false);
       if (!getProjects().length) panel.querySelector('#pz-reload').click();
     }
   }
@@ -1003,6 +1018,7 @@
   // Tag in die Tabelle laden: Entwurf, sonst die gespeicherten Einträge aus Personio
   function loadDay(d) {
     state.date = d;
+    remember();
     state.lines = ls.get(LS_DRAFT + d, null) ?? [];
     render();
     if (state.lines.length) return Promise.resolve();
