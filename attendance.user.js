@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Personio – Projektzeiten-Tabelle
 // @namespace    neofonie.personio.projektzeiten
-// @version      2.5
+// @version      2.6
 // @description  Öffnet automatisch den heutigen Tag und ergänzt eine nach Elternprojekt gruppierte Projekttabelle (Beginn/Ende/Kommentar), die per Klick ins Personio-Formular übertragen und gespeichert wird.
 // @match        https://*.app.personio.com/attendance/*
 // @grant        unsafeWindow
@@ -315,6 +315,7 @@
   #pz-panel input.pz-c{width:100%;min-width:180px;font:inherit;padding:3px 6px;border:1px solid #d0d0d8;border-radius:6px}
   #pz-panel .pz-dur{white-space:nowrap;color:#4a4a55;font-variant-numeric:tabular-nums}
   #pz-panel .pz-x{border:none;background:none;padding:2px 6px;color:#8a8a94}
+  #pz-panel tr.pz-hl td{background:#fff6d6;transition:background .3s}
   #pz-scroll{overflow-x:auto}
   #pz-foot{display:flex;gap:12px;align-items:center;padding:10px 16px;flex-wrap:wrap}
   #pz-status{color:#6b6b76;margin-right:auto}
@@ -361,6 +362,8 @@
   #pz-week .pz-badge{display:inline-block;background:#b00020;color:#fff;border-radius:4px;padding:0 6px;font-size:11px;font-style:normal;margin-left:4px}
   #pz-week .pz-muted{color:#8a8a94;font-weight:400}
   #pz-week .pz-orange{color:#b25e00}
+  #pz-week .pz-pen{float:right;border:none;background:none;padding:0 4px;margin-left:8px;color:#6b6b76}
+  #pz-week .pz-pen:hover{color:#1d1d21}
   `;
 
   function setStatus(msg, err = false) {
@@ -794,7 +797,10 @@
     q('#pz-wbreaks').addEventListener('change', renderWeek);
     q('#pz-wbody').addEventListener('click', (ev) => {
       const b = ev.target.closest('button[data-goto]');
-      if (b && !busy) gotoDay(b.dataset.goto).catch((e) => alert(e.message || String(e)));
+      if (!b || busy) return;
+      // Stift: zusätzlich den passenden Eintrag suchen und in dessen Kommentar springen
+      const focus = b.dataset.start !== undefined ? { pid: b.dataset.pid, start: b.dataset.start, end: b.dataset.end } : null;
+      gotoDay(b.dataset.goto, true, focus).catch((e) => alert(e.message || String(e)));
     });
   }
 
@@ -841,7 +847,7 @@
         isEmptyWorkday ? '<span class="pz-orange">keine Einträge</span>' : '',
       ].filter(Boolean).join(' · ');
       const hours = `${fmtDur(mins)}${tgt ? ' / ' + fmtDur(tgt) : ''}`;
-      html += `<tr class="pz-day"><td colspan="6"><div><span>${esc(fmtDay(t.date))}</span><span class="pz-dstatus">${statusTxt}</span><span class="pz-dinfo">${hours}</span><button data-goto="${t.date}" title="Diesen Tag im Erfassen-Reiter öffnen">Zum Tag ›</button></div></td></tr>`;
+      html += `<tr class="pz-day"><td colspan="6"><div><span>${esc(fmtDay(t.date))}</span><span class="pz-dstatus">${statusTxt}</span><span class="pz-dinfo">${hours}</span><button data-goto="${t.date}" title="Diesen Tag in der Projektzeiten-Tabelle öffnen">Zum Tag ›</button></div></td></tr>`;
       for (const p of periods) {
         const time = (x) => (x || '').slice(11, 16);
         const dur = p.duration_in_minutes ?? Math.max(0, (toMin(time(p.end)) ?? 0) - (toMin(time(p.start)) ?? 0));
@@ -857,7 +863,7 @@
         html += `<tr class="${badges.length ? 'pz-warn' : ''}">
           <td>${proj ? esc(proj.parentName) : (p.project_id ? `Projekt #${esc(p.project_id)}` : '<span class="pz-badge">kein Projekt</span>')}</td>
           <td>${proj ? esc(proj.name) : ''}</td>
-          <td class="pz-wc">${comment ? esc(comment) : '<span class="pz-badge">kein Kommentar</span>'}</td>
+          <td class="pz-wc"><button class="pz-pen" data-goto="${t.date}" data-pid="${esc(p.project_id ? String(p.project_id) : '')}" data-start="${time(p.start)}" data-end="${time(p.end)}" title="Kommentar in der Projektzeiten-Tabelle bearbeiten">✎</button>${comment ? esc(comment) : '<span class="pz-badge">kein Kommentar</span>'}</td>
           <td class="pz-num">${time(p.start)}</td><td class="pz-num">${time(p.end)}</td><td class="pz-num">${fmtDur(dur)}</td></tr>`;
       }
       if (work.length) html += `<tr class="pz-dsum"><td colspan="5" style="text-align:right">Summe ${esc(parseYmd(t.date).toLocaleDateString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit' }))}</td><td class="pz-num">${fmtDur(mins)}</td></tr>`;
@@ -901,8 +907,13 @@
     return stop;
   }
 
-  async function gotoDay(date, scroll = true) {
-    const stopKeep = scroll ? null : keepScroll(5000);
+  // scroll = true: zur eigenen Tabelle scrollen (nicht zu Personios Formular).
+  // focus = { pid, start, end }: danach in den Kommentar dieses Eintrags springen.
+  async function gotoDay(date, scroll = true, focus = null) {
+    // erst sofort zur eigenen Tabelle, dann die Position festhalten, weil Personio beim
+    // Aufklappen des Tages zu seinem Formular springt
+    if (scroll) panel.scrollIntoView({ block: 'start' });
+    const stopKeep = keepScroll(5000);
     const navBtn = (re) => $$('button', $(tid('timesheet-navigation-actions')) || document).find((b) => re.test(b.getAttribute('aria-label') || ''));
     for (let k = 0; k < 24 && !cardFor(date); k++) {
       const dates = cards().map(cardDate).filter(Boolean).sort();
@@ -917,9 +928,35 @@
     if (!card) throw new Error(`Tag ${date} nicht gefunden.`);
     if (card.getAttribute('aria-expanded') !== 'true') card.click();
     showTab('edit');
-    loadDay(date);
-    if (scroll) panel.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    else setTimeout(() => stopKeep?.(), 700); // Personio springt teils verzögert
+    const loaded = loadDay(date);
+    if (!focus) { setTimeout(stopKeep, 700); return; } // Personio springt teils verzögert
+    await Promise.all([loaded, sleep(700)]);
+    stopKeep();
+    if (state.date === date) focusLine(focus);
+  }
+
+  // Eintrag in der Tabelle suchen, sichtbar machen und den Kommentar fokussieren
+  function focusLine({ pid, start, end }) {
+    const same = (l) => l.start === start && l.end === end;
+    let i = state.lines.findIndex((l) => same(l) && (!pid || l.pid === pid));
+    if (i < 0) i = state.lines.findIndex(same); // z. B. Entwurf mit anderem Projekt
+    if (i < 0) { setStatus(`Eintrag ${start}–${end} nicht in der Tabelle gefunden (abweichender Entwurf?).`, true); return; }
+    const l = state.lines[i];
+    const p = projectById(l.pid) || projectByLabel(l.label);
+    const collapsed = ls.get(LS_COLLAPSED, []);
+    const group = p ? p.parentName : 'Sonstige';
+    if (collapsed.includes(group)) ls.set(LS_COLLAPSED, collapsed.filter((g) => g !== group));
+    const sel = `input[data-i="${i}"][data-f="comment"]`;
+    render();
+    if (!panel.querySelector(sel)) { panel.querySelector('#pz-filter').value = ''; render(); }
+    const inp = panel.querySelector(sel);
+    if (!inp) return;
+    const tr = inp.closest('tr');
+    tr.classList.add('pz-hl');
+    setTimeout(() => tr.classList.remove('pz-hl'), 2000);
+    inp.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    inp.focus({ preventScroll: true });
+    inp.setSelectionRange(inp.value.length, inp.value.length);
   }
 
   // ---------- Einhängen & Beobachten ----------
@@ -951,8 +988,8 @@
     state.date = d;
     state.lines = ls.get(LS_DRAFT + d, null) ?? [];
     render();
-    if (state.lines.length) return;
-    fetchDayEntries(d).then((lines) => {
+    if (state.lines.length) return Promise.resolve();
+    return fetchDayEntries(d).then((lines) => {
       if (state.date === d && !state.lines.length) { state.lines = lines; render(); }
     }).catch((e) => setStatus(`Einträge konnten nicht geladen werden: ${e.message}`, true));
   }
