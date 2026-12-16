@@ -7,9 +7,20 @@ Das Skript wird per Tampermonkey direkt aus dem `main`-Branch auf GitHub install
 - Bei jeder Änderung am Skript `// @version` im Header erhöhen, sonst bekommen die Nutzer kein Update.
 - Der Dateiname muss auf `.user.js` enden und darf sich nicht ändern, weil `@updateURL`/`@downloadURL` und die Installationen darauf zeigen.
 
+## Testen im Browser
+
+Der `develop`-Stand ist in Chrome per Tampermonkey installiert und dient zum Testen vor dem Merge nach `main`:
+
+```
+https://raw.githubusercontent.com/NeofonieGmbH/NeofonieGmbH-personio-attendance-table/develop/attendance.user.js
+```
+
+Achtung: `@updateURL`/`@downloadURL` im Header zeigen auf `main`. Tampermonkey holt Updates über diese Header, nicht über die Installations-URL. Die Testinstallation kann also beim Update-Check durch den `main`-Stand ersetzt werden. Nach einem Push auf `develop` die Testinstallation daher über die URL oben neu installieren.
+
 ## Git
 
 Abweichend von den globalen Regeln gilt in diesem Projekt (zumindest aktuell):
 
-- Es wird direkt auf `main` committet. Keine Feature-Branches, kein `develop`.
+- Es gibt einen `develop`-Branch zum Testen. Änderungen werden dort committet und erst nach dem Test nach `main` übernommen, weil alle Nutzer von `main` aktualisieren.
+- Keine Feature-Branches, es wird direkt auf `develop` committet.
 - Es gibt keine Tickets. Commit-Messages haben kein Ticket-Präfix, z. B. `add personio attendance userscript v2.0`.
