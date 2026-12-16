@@ -1,1 +1,9 @@
+# macOS
 .DS_Store
+
+# Editoren
+.idea/
+.vscode/
+
+# lokale Plan-Dateien
+PLAN*.md
