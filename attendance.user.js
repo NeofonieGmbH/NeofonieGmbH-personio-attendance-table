@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Personio – Projektzeiten-Tabelle
 // @namespace    neofonie.personio.projektzeiten
-// @version      2.7
+// @version      2.8
 // @description  Öffnet automatisch den heutigen Tag und ergänzt eine nach Elternprojekt gruppierte Projekttabelle (Beginn/Ende/Kommentar), die per Klick ins Personio-Formular übertragen und gespeichert wird.
 // @match        https://*.app.personio.com/attendance/*
 // @grant        unsafeWindow
@@ -775,7 +775,7 @@
   const fmtDay = (s) => parseYmd(s).toLocaleDateString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric' });
   const STATUS = { confirmed: 'Freigegeben', pending: 'Ausstehend', rejected: 'Abgelehnt', empty: '' };
 
-  let weekStart = addDays(mondayOf(new Date()), -7); // Standard: letzte Woche
+  let weekStart = mondayOf(new Date()); // wird beim Öffnen auf die Woche des bearbeiteten Tages gesetzt
   let weekData = null;
 
   function showTab(tab) {
@@ -784,7 +784,10 @@
     panel.querySelector('#pz-edit-tools').style.display = tab === 'edit' ? '' : 'none';
     panel.querySelector('#pz-daynav').style.display = tab === 'edit' ? '' : 'none';
     panel.querySelector('#pz-week').hidden = tab !== 'week';
-    if (tab === 'week' && !weekData) loadWeek();
+    if (tab !== 'week') return;
+    // Wochenübersicht zeigt die Woche des Tages, der gerade im Erfassen-Reiter bearbeitet wird
+    const ws = state.date ? mondayOf(parseYmd(state.date)) : weekStart;
+    if (!weekData || ws.getTime() !== weekStart.getTime()) { weekStart = ws; loadWeek(); }
   }
 
   function initWeek() {
