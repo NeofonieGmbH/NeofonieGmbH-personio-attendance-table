@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Personio – Projektzeiten-Tabelle
 // @namespace    neofonie.personio.projektzeiten
-// @version      2.6
+// @version      2.7
 // @description  Öffnet automatisch den heutigen Tag und ergänzt eine nach Elternprojekt gruppierte Projekttabelle (Beginn/Ende/Kommentar), die per Klick ins Personio-Formular übertragen und gespeichert wird.
 // @match        https://*.app.personio.com/attendance/*
 // @grant        unsafeWindow
@@ -362,7 +362,7 @@
   #pz-week .pz-badge{display:inline-block;background:#b00020;color:#fff;border-radius:4px;padding:0 6px;font-size:11px;font-style:normal;margin-left:4px}
   #pz-week .pz-muted{color:#8a8a94;font-weight:400}
   #pz-week .pz-orange{color:#b25e00}
-  #pz-week .pz-pen{float:right;border:none;background:none;padding:0 4px;margin-left:8px;color:#6b6b76}
+  #pz-week .pz-pen{border:none;background:none;padding:0 4px;color:#6b6b76}
   #pz-week .pz-pen:hover{color:#1d1d21}
   `;
 
@@ -435,7 +435,7 @@
         </div>
         <div class="pz-wsum" id="pz-wsum"></div>
         <div style="overflow-x:auto"><table>
-          <thead><tr><th>Projekt</th><th>Unterprojekt</th><th>Beschreibung</th><th>Start</th><th>Ende</th><th>Dauer</th></tr></thead>
+          <thead><tr><th>Projekt</th><th>Unterprojekt</th><th>Beschreibung</th><th>Start</th><th>Ende</th><th>Dauer</th><th></th></tr></thead>
           <tbody id="pz-wbody"></tbody>
         </table></div>
       </div>`;
@@ -808,7 +808,7 @@
     const end = addDays(weekStart, 6);
     panel.querySelector('#pz-wlabel').textContent = `KW ${isoWeek(weekStart)} · ${weekStart.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' })}–${end.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' })}`;
     const body = panel.querySelector('#pz-wbody');
-    body.innerHTML = '<tr><td colspan="6" class="pz-muted">Lade …</td></tr>';
+    body.innerHTML = '<tr><td colspan="7" class="pz-muted">Lade …</td></tr>';
     panel.querySelector('#pz-wsum').textContent = '';
     try {
       const pid = requirePersonId();
@@ -822,7 +822,7 @@
       if (ids.some((id) => !projectById(String(id)))) { try { await loadProjectList(); } catch { /* egal */ } }
       renderWeek();
     } catch (e) {
-      body.innerHTML = `<tr><td colspan="6" class="pz-bad">Fehler beim Laden: ${esc(e.message)}</td></tr>`;
+      body.innerHTML = `<tr><td colspan="7" class="pz-bad">Fehler beim Laden: ${esc(e.message)}</td></tr>`;
     }
   }
 
@@ -847,12 +847,12 @@
         isEmptyWorkday ? '<span class="pz-orange">keine Einträge</span>' : '',
       ].filter(Boolean).join(' · ');
       const hours = `${fmtDur(mins)}${tgt ? ' / ' + fmtDur(tgt) : ''}`;
-      html += `<tr class="pz-day"><td colspan="6"><div><span>${esc(fmtDay(t.date))}</span><span class="pz-dstatus">${statusTxt}</span><span class="pz-dinfo">${hours}</span><button data-goto="${t.date}" title="Diesen Tag in der Projektzeiten-Tabelle öffnen">Zum Tag ›</button></div></td></tr>`;
+      html += `<tr class="pz-day"><td colspan="7"><div><span>${esc(fmtDay(t.date))}</span><span class="pz-dstatus">${statusTxt}</span><span class="pz-dinfo">${hours}</span><button data-goto="${t.date}" title="Diesen Tag in der Projektzeiten-Tabelle öffnen">Zum Tag ›</button></div></td></tr>`;
       for (const p of periods) {
         const time = (x) => (x || '').slice(11, 16);
         const dur = p.duration_in_minutes ?? Math.max(0, (toMin(time(p.end)) ?? 0) - (toMin(time(p.start)) ?? 0));
         if (p.type !== 'work') {
-          if (showBreaks) html += `<tr class="pz-break"><td colspan="3">Pause</td><td class="pz-num">${time(p.start)}</td><td class="pz-num">${time(p.end)}</td><td class="pz-num">${fmtDur(dur)}</td></tr>`;
+          if (showBreaks) html += `<tr class="pz-break"><td colspan="3">Pause</td><td class="pz-num">${time(p.start)}</td><td class="pz-num">${time(p.end)}</td><td class="pz-num">${fmtDur(dur)}</td><td></td></tr>`;
           continue;
         }
         const proj = p.project_id ? projectById(String(p.project_id)) : null;
@@ -863,13 +863,14 @@
         html += `<tr class="${badges.length ? 'pz-warn' : ''}">
           <td>${proj ? esc(proj.parentName) : (p.project_id ? `Projekt #${esc(p.project_id)}` : '<span class="pz-badge">kein Projekt</span>')}</td>
           <td>${proj ? esc(proj.name) : ''}</td>
-          <td class="pz-wc"><button class="pz-pen" data-goto="${t.date}" data-pid="${esc(p.project_id ? String(p.project_id) : '')}" data-start="${time(p.start)}" data-end="${time(p.end)}" title="Kommentar in der Projektzeiten-Tabelle bearbeiten">✎</button>${comment ? esc(comment) : '<span class="pz-badge">kein Kommentar</span>'}</td>
-          <td class="pz-num">${time(p.start)}</td><td class="pz-num">${time(p.end)}</td><td class="pz-num">${fmtDur(dur)}</td></tr>`;
+          <td class="pz-wc">${comment ? esc(comment) : '<span class="pz-badge">kein Kommentar</span>'}</td>
+          <td class="pz-num">${time(p.start)}</td><td class="pz-num">${time(p.end)}</td><td class="pz-num">${fmtDur(dur)}</td>
+          <td><button class="pz-pen" data-goto="${t.date}" data-pid="${esc(p.project_id ? String(p.project_id) : '')}" data-start="${time(p.start)}" data-end="${time(p.end)}" title="Kommentar in der Projektzeiten-Tabelle bearbeiten">✎</button></td></tr>`;
       }
-      if (work.length) html += `<tr class="pz-dsum"><td colspan="5" style="text-align:right">Summe ${esc(parseYmd(t.date).toLocaleDateString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit' }))}</td><td class="pz-num">${fmtDur(mins)}</td></tr>`;
+      if (work.length) html += `<tr class="pz-dsum"><td colspan="5" style="text-align:right">Summe ${esc(parseYmd(t.date).toLocaleDateString('de-DE', { weekday: 'short', day: '2-digit', month: '2-digit' }))}</td><td class="pz-num">${fmtDur(mins)}</td><td></td></tr>`;
     }
-    if (html) html += `<tr class="pz-total"><td colspan="5" style="text-align:right">Gesamt</td><td class="pz-num">${fmtDur(total)}</td></tr>`;
-    panel.querySelector('#pz-wbody').innerHTML = html || '<tr><td colspan="6" class="pz-muted">Keine Einträge in dieser Woche.</td></tr>';
+    if (html) html += `<tr class="pz-total"><td colspan="5" style="text-align:right">Gesamt</td><td class="pz-num">${fmtDur(total)}</td><td></td></tr>`;
+    panel.querySelector('#pz-wbody').innerHTML = html || '<tr><td colspan="7" class="pz-muted">Keine Einträge in dieser Woche.</td></tr>';
     const bad = (n, txt) => `<span class="${n ? 'pz-bad' : ''}">${n} ${txt}</span>`;
     panel.querySelector('#pz-wsum').innerHTML = [
       `<span><b>${fmtDur(total)}</b>${target ? ' / ' + fmtDur(target) + ' Soll' : ''}</span>`,
@@ -912,7 +913,7 @@
   async function gotoDay(date, scroll = true, focus = null) {
     // erst sofort zur eigenen Tabelle, dann die Position festhalten, weil Personio beim
     // Aufklappen des Tages zu seinem Formular springt
-    if (scroll) panel.scrollIntoView({ block: 'start' });
+    if (scroll) scrollToPanel();
     const stopKeep = keepScroll(5000);
     const navBtn = (re) => $$('button', $(tid('timesheet-navigation-actions')) || document).find((b) => re.test(b.getAttribute('aria-label') || ''));
     for (let k = 0; k < 24 && !cardFor(date); k++) {
@@ -933,6 +934,19 @@
     await Promise.all([loaded, sleep(700)]);
     stopKeep();
     if (state.date === date) focusLine(focus);
+  }
+
+  // Panel oben anzeigen – unterhalb von Personios fixierter Kopfzeile, die den oberen Rand verdeckt
+  function scrollToPanel() {
+    panel.scrollIntoView({ block: 'start' });
+    const r = panel.getBoundingClientRect();
+    const x = r.left + r.width / 2;
+    let y = Math.max(0, r.top);
+    while (y < r.top + 300 && !panel.contains(document.elementFromPoint(x, y))) y += 4;
+    if (y <= r.top) return;
+    let sc = panel.parentElement;
+    while (sc && !(sc.scrollHeight > sc.clientHeight && /auto|scroll/.test(getComputedStyle(sc).overflowY))) sc = sc.parentElement;
+    (sc || window).scrollBy(0, -(y - r.top + 8));
   }
 
   // Eintrag in der Tabelle suchen, sichtbar machen und den Kommentar fokussieren
