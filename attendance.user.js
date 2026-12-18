@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Personio – Projektzeiten-Tabelle
 // @namespace    neofonie.personio.projektzeiten
-// @version      2.10
+// @version      2.11
 // @description  Öffnet automatisch den heutigen Tag und ergänzt eine nach Elternprojekt gruppierte Projekttabelle (Beginn/Ende/Kommentar), die per Klick ins Personio-Formular übertragen und gespeichert wird.
 // @match        https://*.app.personio.com/attendance/*
 // @grant        unsafeWindow
@@ -178,31 +178,42 @@
   const readTime = (group) => $$('[role="spinbutton"]', group).map((s) => s.innerText.trim()).join(':');
   const sameTime = (a, b) => toMin(a) != null && toMin(a) === toMin(b);
 
-  // Uhrzeit Ziffer für Ziffer eintippen und danach nachlesen. Personio rendert die Felder
-  // zwischendurch neu, dabei gehen gelegentlich Tastendrücke verloren – deshalb wird
-  // jedes Segment geprüft und bei Abweichung (mit längeren Pausen) erneut getippt.
+  // Uhrzeit setzen und danach nachlesen. Bevorzugt per Einfügen ("HH:MM" als Paste-Event
+  // aufs Stundenfeld): Personios Zeitfeld übernimmt dann Stunde und Minute in einem
+  // Schritt. Früher wurde Ziffer für Ziffer getippt; dabei gingen sporadisch Tastendrücke
+  // verloren (alter Wert blieb stehen). Tippen bleibt nur als Rückfalllösung.
   // getGroup liefert die Feldgruppe jedes Mal frisch, falls React sie ersetzt hat.
+  const segsOf = (group) => (group ? group.querySelectorAll('[role="spinbutton"]') : []);
+  async function pasteTime(seg, hhmm) {
+    seg.focus(); await sleep(40);
+    const dt = new DataTransfer();
+    dt.setData('text/plain', hhmm);
+    seg.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+    await sleep(60);
+  }
+  async function typeTime(getGroup, want, pause) {
+    for (let s = 0; s < 2; s++) {
+      const seg = segsOf(getGroup())[s];
+      if (!seg) continue;
+      seg.focus(); await sleep(pause);
+      for (const ch of want[s]) { document.execCommand('insertText', false, ch); await sleep(pause); }
+    }
+  }
   async function setTime(getGroup, hhmm) {
     const want = hhmm.split(':').map((x) => x.padStart(2, '0'));
-    for (let attempt = 0; attempt < 4; attempt++) {
-      const pause = 30 + attempt * 50;
-      for (let s = 0; s < 2; s++) {
-        const seg = getGroup()?.querySelectorAll('[role="spinbutton"]')[s];
-        if (!seg) continue;
-        if (+seg.innerText.trim() === +want[s] && /^\d+$/.test(seg.innerText.trim())) continue;
-        seg.focus(); await sleep(pause + 10);
-        if (attempt > 0) { // Segment leeren, damit keine alten Ziffern mitgezählt werden
-          seg.dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace', bubbles: true }));
-          seg.dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace', bubbles: true }));
-          await sleep(pause);
-          seg.focus(); await sleep(pause);
-        }
-        for (const ch of want[s]) { document.execCommand('insertText', false, ch); await sleep(pause); }
-      }
-      document.activeElement?.blur(); await sleep(pause + 40);
-      if (sameTime(readTime(getGroup()), hhmm)) return;
+    const text = want.join(':');
+    if (sameTime(readTime(getGroup()), text)) return;
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const pause = 40 + attempt * 60;
+      const seg = segsOf(getGroup())[0];
+      if (!seg) throw new Error('Zeitfeld im Formular nicht gefunden.');
+      if (attempt < 3) await pasteTime(seg, text);
+      else await typeTime(getGroup, want, pause);
+      document.activeElement?.blur(); await sleep(pause + 60);
+      if (sameTime(readTime(getGroup()), text)) return;
+      console.warn(`[Projektzeiten] ${text} nicht übernommen (Versuch ${attempt + 1}), Formular zeigt ${readTime(getGroup())}`);
     }
-    throw new Error(`Uhrzeit ${hhmm} ließ sich nicht eintragen (Formular zeigt ${readTime(getGroup()) || 'nichts'}). Es wurde nichts gespeichert.`);
+    throw new Error(`Uhrzeit ${text} ließ sich nicht eintragen (Formular zeigt ${readTime(getGroup()) || 'nichts'}). Es wurde nichts gespeichert.`);
   }
 
   function setInputValue(input, value) {
