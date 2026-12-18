@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Personio – Projektzeiten-Tabelle
 // @namespace    neofonie.personio.projektzeiten
-// @version      2.9
+// @version      2.10
 // @description  Öffnet automatisch den heutigen Tag und ergänzt eine nach Elternprojekt gruppierte Projekttabelle (Beginn/Ende/Kommentar), die per Klick ins Personio-Formular übertragen und gespeichert wird.
 // @match        https://*.app.personio.com/attendance/*
 // @grant        unsafeWindow
@@ -175,16 +175,35 @@
     return R;
   }
 
-  async function setTime(group, hhmm) {
-    const [hh, mm] = hhmm.split(':').map((x) => x.padStart(2, '0'));
-    const segs = group.querySelectorAll('[role="spinbutton"]');
-    for (const [seg, val] of [[segs[0], hh], [segs[1], mm]]) {
-      seg.focus(); await sleep(40);
-      for (const ch of val) { document.execCommand('insertText', false, ch); await sleep(30); }
-    }
-    document.activeElement?.blur(); await sleep(40);
-  }
   const readTime = (group) => $$('[role="spinbutton"]', group).map((s) => s.innerText.trim()).join(':');
+  const sameTime = (a, b) => toMin(a) != null && toMin(a) === toMin(b);
+
+  // Uhrzeit Ziffer für Ziffer eintippen und danach nachlesen. Personio rendert die Felder
+  // zwischendurch neu, dabei gehen gelegentlich Tastendrücke verloren – deshalb wird
+  // jedes Segment geprüft und bei Abweichung (mit längeren Pausen) erneut getippt.
+  // getGroup liefert die Feldgruppe jedes Mal frisch, falls React sie ersetzt hat.
+  async function setTime(getGroup, hhmm) {
+    const want = hhmm.split(':').map((x) => x.padStart(2, '0'));
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const pause = 30 + attempt * 50;
+      for (let s = 0; s < 2; s++) {
+        const seg = getGroup()?.querySelectorAll('[role="spinbutton"]')[s];
+        if (!seg) continue;
+        if (+seg.innerText.trim() === +want[s] && /^\d+$/.test(seg.innerText.trim())) continue;
+        seg.focus(); await sleep(pause + 10);
+        if (attempt > 0) { // Segment leeren, damit keine alten Ziffern mitgezählt werden
+          seg.dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace', bubbles: true }));
+          seg.dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace', bubbles: true }));
+          await sleep(pause);
+          seg.focus(); await sleep(pause);
+        }
+        for (const ch of want[s]) { document.execCommand('insertText', false, ch); await sleep(pause); }
+      }
+      document.activeElement?.blur(); await sleep(pause + 40);
+      if (sameTime(readTime(getGroup()), hhmm)) return;
+    }
+    throw new Error(`Uhrzeit ${hhmm} ließ sich nicht eintragen (Formular zeigt ${readTime(getGroup()) || 'nichts'}). Es wurde nichts gespeichert.`);
+  }
 
   function setInputValue(input, value) {
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
@@ -274,8 +293,8 @@
       const p = projectById(e.pid) || projectByLabel(e.label);
       if (!p) throw new Error(`Unbekanntes Projekt: ${e.label}`);
       setStatus(`Übertrage ${k + 1}/${entries.length}: ${p.label}`);
-      await setTime($(tid(`periods.${i}.start`), R), e.start);
-      await setTime($(tid(`periods.${i}.end`), R), e.end);
+      await setTime(() => $(tid(`periods.${i}.start`), R), e.start);
+      await setTime(() => $(tid(`periods.${i}.end`), R), e.end);
       await selectProject(row, p);
       const c = $(`input[name="periods.${i}.comment"]`, R);
       if (c) setInputValue(c, e.comment || '');
@@ -285,6 +304,26 @@
       work[k].querySelector('[data-test-id^="timecard-delete-period-"]')?.click();
       await sleep(150);
     }
+  }
+
+  // Formular nach dem Übertragen mit der Tabelle vergleichen. Liefert eine Liste der
+  // Abweichungen (leer = alles stimmt). Gespeichert wird nur, wenn sie leer ist.
+  function diffForm(R, entries) {
+    const labelOf = (e) => (projectById(e.pid) || projectByLabel(e.label))?.label || e.label;
+    const byStart = (a, b) => (toMin(a.start) ?? -1) - (toMin(b.start) ?? -1);
+    const want = [...entries].sort(byStart);
+    const got = readFormEntries(R).sort(byStart);
+    const fmt = (e) => `${e.start}–${e.end} ${labelOf(e) || '(kein Projekt)'} „${(e.comment || '').trim()}“`;
+    const diffs = [];
+    for (let k = 0; k < Math.max(want.length, got.length); k++) {
+      const w = want[k], g = got[k];
+      if (!w) { diffs.push(`zusätzlich im Formular: ${fmt(g)}`); continue; }
+      if (!g) { diffs.push(`fehlt im Formular: ${fmt(w)}`); continue; }
+      const ok = sameTime(w.start, g.start) && sameTime(w.end, g.end)
+        && labelOf(w) === g.label && (w.comment || '').trim() === (g.comment || '').trim();
+      if (!ok) diffs.push(`erwartet ${fmt(w)}, im Formular ${fmt(g)}`);
+    }
+    return diffs;
   }
 
   // ---------- Panel ----------
@@ -669,6 +708,12 @@
     const R = await ensureDayOpen(card);
     if (!confirm(`${entries.length} Zeiträume für ${state.date} übertragen${settings().autoSave ? ' und speichern' : ''}?\nVorhandene Arbeitszeiten dieses Tages werden ersetzt (Pausen bleiben).`)) return;
     await writeFormEntries(R, entries);
+    await sleep(200);
+    const diffs = diffForm(R, entries);
+    if (diffs.length) {
+      console.warn('[Projektzeiten] Formular weicht von der Tabelle ab:', diffs);
+      throw new Error(`Nicht gespeichert – das Formular weicht von der Tabelle ab: ${diffs.join('; ')}. Bitte nochmal übertragen oder im Formular korrigieren.`);
+    }
     if (settings().autoSave) {
       setStatus('Speichere …');
       $(tid('timecard-save-button'), R)?.click();
