@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Personio – Projektzeiten-Tabelle
 // @namespace    neofonie.personio.projektzeiten
-// @version      2.9
+// @version      2.11
 // @description  Öffnet automatisch den heutigen Tag und ergänzt eine nach Elternprojekt gruppierte Projekttabelle (Beginn/Ende/Kommentar), die per Klick ins Personio-Formular übertragen und gespeichert wird.
 // @match        https://*.app.personio.com/attendance/*
 // @grant        unsafeWindow
@@ -175,16 +175,46 @@
     return R;
   }
 
-  async function setTime(group, hhmm) {
-    const [hh, mm] = hhmm.split(':').map((x) => x.padStart(2, '0'));
-    const segs = group.querySelectorAll('[role="spinbutton"]');
-    for (const [seg, val] of [[segs[0], hh], [segs[1], mm]]) {
-      seg.focus(); await sleep(40);
-      for (const ch of val) { document.execCommand('insertText', false, ch); await sleep(30); }
-    }
-    document.activeElement?.blur(); await sleep(40);
-  }
   const readTime = (group) => $$('[role="spinbutton"]', group).map((s) => s.innerText.trim()).join(':');
+  const sameTime = (a, b) => toMin(a) != null && toMin(a) === toMin(b);
+
+  // Uhrzeit setzen und danach nachlesen. Bevorzugt per Einfügen ("HH:MM" als Paste-Event
+  // aufs Stundenfeld): Personios Zeitfeld übernimmt dann Stunde und Minute in einem
+  // Schritt. Früher wurde Ziffer für Ziffer getippt; dabei gingen sporadisch Tastendrücke
+  // verloren (alter Wert blieb stehen). Tippen bleibt nur als Rückfalllösung.
+  // getGroup liefert die Feldgruppe jedes Mal frisch, falls React sie ersetzt hat.
+  const segsOf = (group) => (group ? group.querySelectorAll('[role="spinbutton"]') : []);
+  async function pasteTime(seg, hhmm) {
+    seg.focus(); await sleep(40);
+    const dt = new DataTransfer();
+    dt.setData('text/plain', hhmm);
+    seg.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+    await sleep(60);
+  }
+  async function typeTime(getGroup, want, pause) {
+    for (let s = 0; s < 2; s++) {
+      const seg = segsOf(getGroup())[s];
+      if (!seg) continue;
+      seg.focus(); await sleep(pause);
+      for (const ch of want[s]) { document.execCommand('insertText', false, ch); await sleep(pause); }
+    }
+  }
+  async function setTime(getGroup, hhmm) {
+    const want = hhmm.split(':').map((x) => x.padStart(2, '0'));
+    const text = want.join(':');
+    if (sameTime(readTime(getGroup()), text)) return;
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const pause = 40 + attempt * 60;
+      const seg = segsOf(getGroup())[0];
+      if (!seg) throw new Error('Zeitfeld im Formular nicht gefunden.');
+      if (attempt < 3) await pasteTime(seg, text);
+      else await typeTime(getGroup, want, pause);
+      document.activeElement?.blur(); await sleep(pause + 60);
+      if (sameTime(readTime(getGroup()), text)) return;
+      console.warn(`[Projektzeiten] ${text} nicht übernommen (Versuch ${attempt + 1}), Formular zeigt ${readTime(getGroup())}`);
+    }
+    throw new Error(`Uhrzeit ${text} ließ sich nicht eintragen (Formular zeigt ${readTime(getGroup()) || 'nichts'}). Es wurde nichts gespeichert.`);
+  }
 
   function setInputValue(input, value) {
     const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
@@ -274,8 +304,8 @@
       const p = projectById(e.pid) || projectByLabel(e.label);
       if (!p) throw new Error(`Unbekanntes Projekt: ${e.label}`);
       setStatus(`Übertrage ${k + 1}/${entries.length}: ${p.label}`);
-      await setTime($(tid(`periods.${i}.start`), R), e.start);
-      await setTime($(tid(`periods.${i}.end`), R), e.end);
+      await setTime(() => $(tid(`periods.${i}.start`), R), e.start);
+      await setTime(() => $(tid(`periods.${i}.end`), R), e.end);
       await selectProject(row, p);
       const c = $(`input[name="periods.${i}.comment"]`, R);
       if (c) setInputValue(c, e.comment || '');
@@ -285,6 +315,26 @@
       work[k].querySelector('[data-test-id^="timecard-delete-period-"]')?.click();
       await sleep(150);
     }
+  }
+
+  // Formular nach dem Übertragen mit der Tabelle vergleichen. Liefert eine Liste der
+  // Abweichungen (leer = alles stimmt). Gespeichert wird nur, wenn sie leer ist.
+  function diffForm(R, entries) {
+    const labelOf = (e) => (projectById(e.pid) || projectByLabel(e.label))?.label || e.label;
+    const byStart = (a, b) => (toMin(a.start) ?? -1) - (toMin(b.start) ?? -1);
+    const want = [...entries].sort(byStart);
+    const got = readFormEntries(R).sort(byStart);
+    const fmt = (e) => `${e.start}–${e.end} ${labelOf(e) || '(kein Projekt)'} „${(e.comment || '').trim()}“`;
+    const diffs = [];
+    for (let k = 0; k < Math.max(want.length, got.length); k++) {
+      const w = want[k], g = got[k];
+      if (!w) { diffs.push(`zusätzlich im Formular: ${fmt(g)}`); continue; }
+      if (!g) { diffs.push(`fehlt im Formular: ${fmt(w)}`); continue; }
+      const ok = sameTime(w.start, g.start) && sameTime(w.end, g.end)
+        && labelOf(w) === g.label && (w.comment || '').trim() === (g.comment || '').trim();
+      if (!ok) diffs.push(`erwartet ${fmt(w)}, im Formular ${fmt(g)}`);
+    }
+    return diffs;
   }
 
   // ---------- Panel ----------
@@ -669,6 +719,12 @@
     const R = await ensureDayOpen(card);
     if (!confirm(`${entries.length} Zeiträume für ${state.date} übertragen${settings().autoSave ? ' und speichern' : ''}?\nVorhandene Arbeitszeiten dieses Tages werden ersetzt (Pausen bleiben).`)) return;
     await writeFormEntries(R, entries);
+    await sleep(200);
+    const diffs = diffForm(R, entries);
+    if (diffs.length) {
+      console.warn('[Projektzeiten] Formular weicht von der Tabelle ab:', diffs);
+      throw new Error(`Nicht gespeichert – das Formular weicht von der Tabelle ab: ${diffs.join('; ')}. Bitte nochmal übertragen oder im Formular korrigieren.`);
+    }
     if (settings().autoSave) {
       setStatus('Speichere …');
       $(tid('timecard-save-button'), R)?.click();
